@@ -131,7 +131,7 @@ Copy-Item -Path * -Destination "$env:USERPROFILE\.minimax\skills\browser-pilot" 
 
 ```bash
 mkdir -p ~/.minimax/skills
-git clone <本仓库地址> ~/.minimax/skills/browser-pilot
+git clone https://github.com/yuliang119110/browser-pilot.git ~/.minimax/skills/browser-pilot
 ```
 
 目录名保持 `browser-pilot`，与 `SKILL.md` 里的 `name` 一致。
