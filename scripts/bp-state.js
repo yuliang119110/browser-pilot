@@ -169,6 +169,12 @@ function requireOpen(task) {
   }
 }
 
+function requireNoPendingConfirmation(task, command) {
+  if (task.state === 'waiting_confirm') {
+    fail(`任务在 waiting_confirm，不能直接 ${command}。用户明确确认后用 confirm，要求修改用 revise，取消或失败用 finish --state cancelled 或 failed`);
+  }
+}
+
 function addCheckpoint(task, kind, fields) {
   const cp = { at: nowIso(), kind };
   for (const key of ['note', 'url', 'evidence', 'next_action']) {
@@ -346,6 +352,7 @@ function cmdPause(positional, opts) {
   const id = positional[0];
   const task = readTask(id);
   requireOpen(task);
+  requireNoPendingConfirmation(task, 'pause');
   const state = str(opts.state).trim();
   if (!PAUSE_STATES.includes(state)) {
     fail(`pause 的 --state 只能是：${PAUSE_STATES.join(' / ')}`);
@@ -402,9 +409,7 @@ function cmdResume(positional, opts) {
   if (task.state === 'created') {
     fail(`任务 ${task.id} 还没开始，请用 start ${task.id}`);
   }
-  if (task.state === 'waiting_confirm') {
-    fail('任务在 waiting_confirm：用户明确确认后用 confirm；用户要修改内容用 revise；不能直接 resume');
-  }
+  requireNoPendingConfirmation(task, 'resume');
   const note = str(opts.note).trim() || '恢复执行';
   const next = str(opts.next).trim();
   task.state = 'running';
@@ -429,7 +434,7 @@ function cmdConfirm(positional, opts) {
   }
   const pending = task.pending_confirmation;
   if (!pending || !pending.action) {
-    fail(`任务 ${task.id} 缺少 pending_confirmation，先用 pause --state waiting_confirm 重新登记待确认动作`);
+    fail(`任务 ${task.id} 缺少 pending_confirmation，请用 revise --note "<原因>" 撤销后再用 pause --state waiting_confirm 重新登记待确认动作`);
   }
   const at = nowIso();
   task.last_confirmed = { ...pending, confirmed_at: at };
@@ -478,6 +483,7 @@ function cmdFinish(positional, opts) {
   if (!FINISH_STATES.includes(state)) {
     fail(`finish 的 --state 只能是：${FINISH_STATES.join(' / ')}`);
   }
+  if (state === 'done') requireNoPendingConfirmation(task, 'finish --state done');
   const summary = str(opts.summary).trim();
   if (!summary) fail('finish 需要 --summary "<结果摘要>"');
   const at = nowIso();
@@ -566,6 +572,10 @@ function printHelp() {
   finish      结束任务      <任务ID> --state done|failed|cancelled --summary <结果摘要> [--artifact <产出>] [--reason <原因>]
   get         查看任务      [<任务ID>]（省略时取最近更新的未完成任务，输出 JSON）
   list        列出任务      [--open] [--all] [--limit N] [--json]
+
+waiting_confirm 下禁止再次 pause、直接 resume 或 finish --state done。
+用户明确确认后用 confirm，要求修改用 revise，调整后重新登记待确认动作。
+用户取消或任务失败时，仍可用 finish --state cancelled 或 finish --state failed。
 
 数据根目录：${BP_HOME}`);
 }
