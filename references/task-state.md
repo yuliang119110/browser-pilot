@@ -28,7 +28,8 @@
 
 `created`、`running`、`waiting_user`、`waiting_confirm`、`blocked` 是未结束状态；`done`、`failed`、`cancelled` 是结束状态。脚本会拒绝不合法的迁移，例如：
 
-- `waiting_confirm` 不能直接 `resume`，必须 `confirm`（用户明确确认）或 `revise`（用户要求修改）。
+- `waiting_confirm` 拒绝所有 `pause`（包括重新登记待确认动作）、`resume` 和 `finish --state done`。命令以退出码 1 结束，任务文件保持原样，仍可通过 `list --open` 和 `get <ID>` 查看。
+- 用户明确确认原动作后用 `confirm`。如需修改，先用 `revise` 撤销旧请求，调整后重新 `pause --state waiting_confirm` 并再次征求确认。用户取消或任务失败时仍可用 `finish --state cancelled` 或 `finish --state failed`。
 - `created` 不能 `resume`，用 `start`。
 - 已结束的任务不能再修改；用户要接着做新的事情时新建任务。
 
@@ -42,11 +43,11 @@
 | `start <ID>` | `created → running` | `--note`、`--next` |
 | `update <ID>` | 修改未结束任务的字段，不改状态 | `--title`、`--goal`、`--system`、`--risk`、`--next`、`--reason`、`--resume-hint`、`--step "2=done,3=skipped"`、`--add-step "<步骤>"`、`--ref "<引用>"`、`--artifact "<产出>"`（`--ref`、`--artifact` 可重复） |
 | `checkpoint <ID>` | 向未结束任务追加检查点，不改状态 | `--kind`（默认 `progress`）、`--note`、`--url`、`--evidence`、`--next`；至少给一项 |
-| `pause <ID>` | 进入暂停类状态并落盘 | `--state waiting_user\|waiting_confirm\|blocked`（必填）、`--reason`（必填）、`--next`、`--url`、`--evidence`；`waiting_user` 可加 `--resume-hint`；`waiting_confirm` 必须加 `--confirm-action` 和 `--confirm-summary`，可选 `--confirm-impact` |
+| `pause <ID>` | 除 `waiting_confirm` 外的未结束任务可暂停 | `--state waiting_user\|waiting_confirm\|blocked`（必填）、`--reason`（必填）、`--next`、`--url`、`--evidence`；`waiting_user` 可加 `--resume-hint`；`waiting_confirm` 必须加 `--confirm-action` 和 `--confirm-summary`，可选 `--confirm-impact` |
 | `resume <ID>` | `waiting_user`、`blocked` 或中断后仍是 `running` 的任务 → `running`，恢复次数加一 | `--note "<用户说了什么>"`、`--next`、`--reason` |
 | `confirm <ID>` | 仅 `waiting_confirm`：记录用户确认，`→ running`，清空待确认动作 | `--note`、`--next` |
 | `revise <ID>` | 仅 `waiting_confirm`：用户要求修改，撤销旧待确认动作，`→ running` | `--note "<改什么>"`（必填）、`--next` |
-| `finish <ID>` | 未结束状态 → `done`、`failed` 或 `cancelled` | `--state`（必填）、`--summary`（必填）、`--artifact`（可重复）、`--reason` |
+| `finish <ID>` | 未结束任务可转为 `failed` 或 `cancelled`，除 `waiting_confirm` 外也可转为 `done` | `--state`（必填）、`--summary`（必填）、`--artifact`（可重复）、`--reason` |
 | `get [<ID>]` | 输出任务 JSON；省略 ID 时取最近更新的未结束任务 | 无 |
 | `list` | 列出任务 | `--open`、`--all`、`--limit N`、`--json` |
 
@@ -75,6 +76,7 @@ confirm T-20261229-101500-a1b2
 #   B. 用户要求修改（如“先别提交，金额改成 1200”）→ revise，不要先 confirm
 revise T-20261229-101500-a1b2 --note "用户要求把金额改为 1200，暂不提交" --next "回到表单修改金额为 1200，核对后重新 pause --state waiting_confirm"
 
+# 修改后如仍需提交，重新登记并取得明确确认。执行已确认的动作并核验结果后再结束。
 finish T-20261229-101500-a1b2 --state done --summary "2026-12 共 3 张报销单，合计 3,420.00 元" --artifact "报销明细.csv"
 list --open
 get T-20261229-101500-a1b2
@@ -154,7 +156,7 @@ get T-20261229-101500-a1b2
 | --- | --- |
 | 页面地址与页面特征和最后检查点一致 | 从 `next_action` 继续，不重放已完成步骤 |
 | 浏览器已关闭或标签页不在了 | 回到检查点记录的 `url`（没有就用节点入口），重新读取快照；若此前停在已填一半的表单，先确认能否恢复表单数据，不能恢复就从头填该步并更新检查点 |
-| 地址或页面特征不一致（已退出登录、页面改版、跳回首页） | 以现场为准：已退出登录就 `pause --state waiting_user` 请用户登录；改版则更新计划和 `next_action`，写一条 `kind=verify` 的检查点后再继续 |
+| 地址或页面特征不一致（已退出登录、页面改版、跳回首页） | 已退出登录时请用户登录。若任务在 `waiting_confirm`，保留原请求，登录后重新核对并等待明确确认。其他执行中任务用 `pause --state waiting_user`。如遇改版，更新计划和 `next_action`，写一条 `kind=verify` 的检查点后再核对 |
 
 如果 `next_action` 本身是写操作，先确认它是否已经生效：看列表状态、单号、回执、下载文件或提示消息。已经生效就走下一步；无法判断就暂停并向用户核对，避免重复提交、重复发送或重复扣款。
 

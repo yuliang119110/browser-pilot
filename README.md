@@ -31,7 +31,7 @@ Browser Pilot 是一个面向公司内部系统（OA、ERP、CRM、后台表单�
 | 常见问题 | Browser Pilot 的做法 |
 | --- | --- |
 | 查到一半跳到 SSO，登录回来忘了做到哪 | 进度写入 `tasks/<ID>.json`，登录前后都有检查点与 `next_action` |
-| 隔天新会话，不记得上次做到哪 | 按 `list --open → get → resume` 恢复，并先核对页面特征 |
+| 隔天新会话，不记得上次做到哪 | 先用 `list --open → get` 查状态，再按状态恢复并核对页面特征 |
 | 助手自作主张点了提交 | 不可逆动作前进入 `waiting_confirm`，只认针对该动作的明确确认 |
 | “继续”被当成“确认提交” | `waiting_confirm` 拒绝 `resume`，含糊回应只会重新列出确认清单 |
 | 点击后超时，不确定是否已提交 | 先查回执或列表状态，再决定下一步，避免重复提交 |
@@ -196,7 +196,9 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-> 图中只画了主要路径。实际脚本允许从任何未结束状态 `finish` 为 `failed` 或 `cancelled`，也允许在 `waiting_user` 或 `blocked` 时再次 `pause`。
+> 在 `waiting_confirm` 下，再次 `pause`（包括登记另一项确认）、直接 `resume` 或 `finish --state done` 都会报错并保留原任务文件。用户要求修改时，先用 `revise` 撤销旧请求，调整后重新登记并等待明确确认。
+>
+> 所有未结束任务仍可用 `finish --state failed` 或 `finish --state cancelled` 结束。`waiting_user` 和 `blocked` 仍可再次 `pause`。
 
 ### 状态脚本速查
 
@@ -235,7 +237,7 @@ node scripts/bp-state.js get T-20261230-101500-a1b2
 ### 恢复任务时的四个动作
 
 1. **找任务**：`list --open`。只有一个未完成任务且与当前消息相符就直接用；有多个或对象不明，先用一句话问清。
-2. **读任务**：`get <ID>`，先看 `state`、`next_action`、`resume_hint` 和最后一个检查点。`waiting_confirm` 只能用 `confirm` 或 `revise` 处理，不能 `resume`。
+2. **读任务**：`get <ID>`，先看 `state`、`next_action`、`resume_hint` 和最后一个检查点。若为 `waiting_confirm`，重新列出待确认动作。只有用户明确确认该动作后才用 `confirm`，要求修改则用 `revise`。
 3. **对现场**：按检查点里的页面地址和页面特征查看当前浏览器。页面还在且特征吻合，就从 `next_action` 继续；页面不在了就回到检查点页面；对不上时以现场为准更新任务再继续。
 4. **防重复**：如果 `next_action` 是写操作，先确认它是不是已经生效（列表状态、回执、下载文件），无法确认就暂停问用户，绝不盲目重复点击。
 
@@ -304,7 +306,7 @@ Browser Pilot 站在成熟的浏览器自动化和 Agent 生态之上。下表�
 | 项目 | 状态 |
 | --- | --- |
 | `SKILL.md` 结构与引用检查 | 通过：frontmatter、名称与目录一致、93 行正文、6 个参考文件引用均可解析 |
-| `scripts/bp-state.js` 状态链路自测 | 通过：16 组断言，覆盖完整状态链路、`waiting_confirm` 拒绝 `resume`、`revise`、结束后不可修改、`list/get` 与非法参数 |
+| `scripts/bp-state.js` 状态链路自测 | 运行 `node --test tests/bp-state.test.js`，在临时数据目录验证待确认保护、修改后重新确认、取消、失败与登录恢复 |
 | 桌面场景对比评测 | 1 轮：覆盖“查询 → SSO 扫码 → 写前确认 → 隔天说继续 → 明确确认提交 → 记忆处理”。加载 Skill 的一组实际运行状态脚本，最终 `done`、13 条检查点、4 步计划全部完成，并写入 2 个 `draft` 节点、系统档案与踩坑记录；对照组只能依赖临时状态夹具 |
 | 真实公司系统端到端实测 | **尚未进行**。`action-adapter.md` 里的浏览器通道、登录识别和页面策略需要在你的实际系统中现场验证 |
 | 其他 Agent 宿主 | **未逐一验证**。实际体验取决于宿主是否支持 `SKILL.md` 以及提供哪些浏览器工具 |
@@ -317,6 +319,8 @@ browser-pilot/
 ├── SKILL.md                     # Agent 入口：任务路由、生命周期、恢复与回复规则
 ├── scripts/
 │   └── bp-state.js              # 零依赖任务状态脚本（Node.js 内置模块）
+├── tests/
+│   └── bp-state.test.js         # 任务状态 CLI 回归测试
 ├── references/
 │   ├── task-state.md            # 状态机、命令速查、恢复核对与防重复
 │   ├── task-work.md             # 办事任务 SOP
